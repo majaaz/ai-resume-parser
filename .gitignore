@@ -1,0 +1,8 @@
+.env
+.venv/
+.vercel/
+__pycache__/
+.pytest_cache/
+# real resumes hold personal data
+*.pdf
+*.docx

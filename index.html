@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Resume Parser</title>
+<meta name="description" content="Upload a PDF resume, get structured data, and ask questions about the candidate.">
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #17211d; --muted: #56635d; --line: #d5ddd8; --accent: #0b6b4f; --soft: #eaf3ee; --error: #a3261b; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: #f7f9f7; color: var(--ink); font: 16px/1.55 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1080px; margin: auto; padding: 40px 20px 64px; }
+  h1 { margin: 0 0 6px; font-size: 2rem; line-height: 1.2; }
+  h2 { margin: 0 0 4px; font-size: 1.4rem; overflow-wrap: anywhere; }
+  h3 { margin: 24px 0 8px; font-size: 1rem; }
+  p { margin: 0 0 8px; overflow-wrap: anywhere; }
+  ul { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); font-size: .92rem; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  #upload { margin: 24px 0 8px; }
+  label { font-weight: 600; }
+  input { font: inherit; min-width: 0; flex: 1 1 220px; }
+  #question { padding: 9px 12px; border: 1px solid #87958e; border-radius: 6px; }
+  button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: wait; }
+  :focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+  #status { min-height: 1.6em; margin: 12px 0; }
+  #status.error { color: var(--error); font-weight: 600; }
+  #result { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
+  #skills { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; }
+  #skills li { background: var(--soft); border-radius: 4px; padding: 2px 9px; font-size: .92rem; }
+  .job { margin-bottom: 14px; }
+  .job p { margin: 0; }
+  details { margin-top: 24px; }
+  summary { cursor: pointer; font-weight: 600; }
+  pre { overflow: auto; max-height: 360px; background: var(--soft); padding: 14px; border-radius: 6px; font-size: .84rem; }
+  #log { max-height: 420px; overflow-y: auto; margin: 12px 0; }
+  #log p { white-space: pre-wrap; padding: 9px 12px; border-radius: 6px; }
+  #log .q { background: var(--soft); font-weight: 600; }
+  @media (max-width: 760px) { #result { grid-template-columns: minmax(0, 1fr); } main { padding-top: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Resume Parser</h1>
+  <p>Upload a PDF resume to get structured data, then ask questions about the candidate.</p>
+
+  <form id="upload" class="card">
+    <label for="file">PDF resume</label>
+    <input id="file" type="file" accept="application/pdf,.pdf" required>
+    <button>Parse resume</button>
+  </form>
+  <p class="muted">Up to 4 MB and 10 pages. The text is sent to Groq for processing. This app does not save your resume.</p>
+  <p id="status" role="status"></p>
+
+  <div id="result" hidden>
+    <section class="card" aria-labelledby="name">
+      <h2 id="name"></h2>
+      <p id="contact" class="muted"></p>
+      <div id="sections"></div>
+      <details><summary>View JSON</summary><pre id="json" tabindex="0"></pre></details>
+    </section>
+    <section class="card" aria-labelledby="ask-title">
+      <h2 id="ask-title">Ask about the candidate</h2>
+      <p class="muted">Answers use only the parsed resume.</p>
+      <div id="log" role="log" tabindex="0" aria-label="Questions and answers"></div>
+      <form id="ask">
+        <input id="question" maxlength="500" required autocomplete="off" aria-label="Your question" placeholder="Which projects used Python?">
+        <button>Ask</button>
+      </form>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let resume;
+
+// Resume and AI text is untrusted, so it is only ever inserted as text, never as HTML.
+function el(tag, text, className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+function setStatus(text, isError = false) {
+  $("status").textContent = text;
+  $("status").className = isError ? "error" : "";
+}
+
+async function post(url, options) {
+  let response;
+  try { response = await fetch(url, { method: "POST", ...options }); }
+  catch { throw new Error("Could not reach the server. Check your connection."); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong. Please try again.");
+  return data;
+}
+
+function list(items, id = "") {
+  const ul = el("ul", "");
+  ul.id = id;
+  ul.append(...items.map(item => el("li", item)));
+  return ul;
+}
+
+function render() {
+  $("name").textContent = resume.name || "Name not found";
+  const years = resume.total_experience_years;
+  $("contact").textContent = [resume.email, resume.phone, years != null && `${years} years of experience`].filter(Boolean).join(" | ");
+  const jobs = resume.experiences.map(job => {
+    const div = el("div", "", "job");
+    div.append(el("strong", [job.role, job.company].filter(Boolean).join(", ")));
+    if (job.duration) div.append(el("p", job.duration, "muted"));
+    if (job.description) div.append(el("p", job.description));
+    return div;
+  });
+  $("sections").replaceChildren();
+  const add = (title, items, ...nodes) => { if (items.length) $("sections").append(el("h3", title), ...nodes); };
+  add("Skills", resume.skills, list(resume.skills, "skills"));
+  add("Experience", jobs, ...jobs);
+  add("Projects", resume.projects, list(resume.projects));
+  add("Education", resume.education, list(resume.education));
+  add("Certifications", resume.certifications, list(resume.certifications));
+  $("json").textContent = JSON.stringify(resume, null, 2);
+  $("log").replaceChildren();
+  $("result").hidden = false;
+}
+
+async function submit(event, busyText, work) {
+  event.preventDefault();
+  const buttons = document.querySelectorAll("button");
+  buttons.forEach(button => button.disabled = true);
+  setStatus(busyText);
+  try { await work(); setStatus(""); }
+  catch (error) { setStatus(error.message, true); }
+  finally { buttons.forEach(button => button.disabled = false); }
+}
+
+$("upload").onsubmit = event => submit(event, "Reading the resume. This can take a few seconds.", async () => {
+  const file = $("file").files[0];
+  if (file.size > 4 * 1024 * 1024) throw new Error("The PDF must be 4 MB or smaller.");
+  const body = new FormData();
+  body.append("file", file);
+  resume = await post("/parse", { body });
+  render();
+});
+
+$("ask").onsubmit = event => submit(event, "Finding the answer.", async () => {
+  const question = $("question").value.trim();
+  if (!question) return;
+  const { answer } = await post("/chat", {
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, resume }),
+  });
+  $("log").append(el("p", question, "q"), el("p", answer));
+  $("log").scrollTop = $("log").scrollHeight;
+  $("question").value = "";
+});
+</script>
+</body>
+</html>
