@@ -2,6 +2,8 @@
 
 Upload a PDF resume, get structured JSON, and ask questions that are answered only from that resume.
 
+**Live demo:** https://ai-resume-parser-iota.vercel.app
+
 Built with Python, FastAPI, Pydantic, pypdf and the Groq API (`openai/gpt-oss-120b`).
 
 ## How it works
