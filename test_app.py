@@ -111,6 +111,21 @@ def test_chat_rejects_oversized_input(llm):
     assert llm[0] == []
 
 
+def test_api_key_whitespace_is_trimmed(monkeypatch):
+    keys = []
+
+    class FakeGroq:
+        def __init__(self, api_key, **_):
+            keys.append(api_key)
+            raise main.GroqError("stop before the network call")
+
+    monkeypatch.setenv("GROQ_API_KEY", " gsk_fake
+")
+    monkeypatch.setattr(main, "Groq", FakeGroq)
+    assert client.post("/chat", json={"question": "Hi", "resume": {}}).status_code == 502
+    assert keys == ["gsk_fake"]
+
+
 def test_rate_limit_is_reported(llm):
     response = httpx.Response(429, request=httpx.Request("POST", "https://example.test"))
     llm[1].append(RateLimitError("slow down", response=response, body=None))

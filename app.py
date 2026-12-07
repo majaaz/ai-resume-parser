@@ -1,4 +1,5 @@
 import logging
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -66,7 +67,9 @@ Rules:
 
 
 def ask_llm(system: str, user: str, **options) -> str:
-    response = Groq(timeout=30).chat.completions.create(
+    # A pasted key often ends in a newline, which makes the auth header invalid.
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    response = Groq(api_key=api_key, timeout=30).chat.completions.create(
         model=MODEL,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         **options,
