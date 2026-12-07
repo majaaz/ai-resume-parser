@@ -119,8 +119,7 @@ def test_api_key_whitespace_is_trimmed(monkeypatch):
             keys.append(api_key)
             raise main.GroqError("stop before the network call")
 
-    monkeypatch.setenv("GROQ_API_KEY", " gsk_fake
-")
+    monkeypatch.setenv("GROQ_API_KEY", " gsk_fake\n")
     monkeypatch.setattr(main, "Groq", FakeGroq)
     assert client.post("/chat", json={"question": "Hi", "resume": {}}).status_code == 502
     assert keys == ["gsk_fake"]
